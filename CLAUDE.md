@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `rowpipe` is a constant-memory streaming row-transform engine in Go. The pipeline is
 **format-agnostic** (`Source` → `[]Stage` → `Sink`; see Architecture): CSV is the core's built-in
 default `Source`/`Sink`; every other format is a pluggable adapter — a `Source` (all submodules), and
-for Parquet also a typed `Sink`. The xlsx/Parquet/JSONL
-adapters live in **sibling submodules** (`xlsx/`, `parquet/`, `jsonl/`), each its own Go module (see
+for Parquet also a typed `Sink`. The xlsx/Parquet
+adapters live in **sibling submodules** (`xlsx/`, `parquet/`), each its own Go module (see
 each submodule's `README.md`), so the core stays stdlib-only and a consumer pays only for the formats
 it imports. Module path `github.com/rowpipe/rowpipe`; **Go 1.26** toolchain (uses recent stdlib, e.g.
 `strings.SplitSeq`). The **core module has no external dependencies** (stdlib only).
@@ -16,12 +16,11 @@ it imports. Module path `github.com/rowpipe/rowpipe`; **Go 1.26** toolchain (use
 ## Repository layout (multi-module)
 
 A Go multi-module repo. The **core** (`github.com/rowpipe/rowpipe`, repo root) is stdlib-only and
-holds CSV, its built-in default `Source`/`Sink`. Three sibling submodules adapt non-CSV formats to
+holds CSV, its built-in default `Source`/`Sink`. Two sibling submodules adapt non-CSV formats to
 `Source` (Parquet additionally provides a typed `Sink`), each with its own `go.mod` and `README.md`:
 
 - `xlsx/`    — Excel `.xlsx` worksheets — dep `github.com/xuri/excelize/v2` (see `xlsx/README.md`)
 - `parquet/` — Parquet files, **both directions** (`Source` + the typed `Sink`) — dep `github.com/parquet-go/parquet-go` (see `parquet/README.md`)
-- `jsonl/`   — JSON-Lines, flatten mode — **no external dep** (stdlib `encoding/json`; see `jsonl/README.md`)
 
 Each submodule resolves the core locally through the repo-root `go.work` workspace (committed) — see
 its `README.md` for the per-module dep (if any) and publish steps. Root `go build ./...` / `go test ./...`
@@ -39,7 +38,7 @@ go test -bench . -benchmem -run '^$'
 ## Architecture
 
 `Source` → `[]Stage` → `Sink`, driven by `Run` (`stage.go`); the concrete CSV `Reader`/`Writer` are
-the default `Source`/`Sink`, so consumers can feed other inputs (the `xlsx/`, `parquet/`, `jsonl/`
+the default `Source`/`Sink`, so consumers can feed other inputs (the `xlsx/`, `parquet/`
 submodules, or any custom `Source`) through the same pipeline. The `Stage` interface (`stage.go`) is the central seam: `Init(Header) → Header`
 runs once to validate/reshape the header; `Process(Row) → (Row, keep, err)` runs per record. Stages
 compose as **AND** in the order given.
@@ -78,7 +77,7 @@ source line number.
 
 A new input format is a new **submodule**, not a core change: a package exposing a constructor that
 returns a type satisfying `rowpipe.Source` (`Header()` + `Read()`), with its own `go.mod` carrying the
-format's dep. Follow `parquet/` for a `ReaderAt`-based source or `jsonl/` for a stdlib reader; honor
+format's dep. Follow `parquet/` for a `ReaderAt`-based source or `xlsx/` for a whole-file reader; honor
 the row-ownership contract (reuse one output buffer, never retain a `Row`). Keep the format's dep in
 its submodule, out of the core. A consumer wires detection/transport/encoding to it.
 

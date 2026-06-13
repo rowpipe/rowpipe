@@ -160,13 +160,44 @@ func FinalSchema(src Source, stages []Stage) (Schema, error) {
 // optional sub-second precision) — into microseconds since the Unix epoch, the
 // physical encoding a typed Parquet/Iceberg sink writes. It accepts RFC3339Nano,
 // and the value is UTC-normalized so a zoned input and its UTC equivalent encode
-// identically.
+// identically. Years outside the 0000-9999 range time.Parse accepts (a far-future
+// or BCE instant, e.g. "10000-01-01T00:00:00Z") are also handled, so a
+// ColTimestamp survives a round-trip across the full int64-micros range.
 func ParseTimestampMicros(cell string) (int64, error) {
-	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(cell))
+	s := strings.TrimSpace(cell)
+	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		return 0, err
+		if t, err = parseExpandedYear(s, err); err != nil {
+			return 0, err
+		}
 	}
 	return t.UTC().UnixMicro(), nil
+}
+
+// parseExpandedYear parses an RFC3339 timestamp whose year is outside the
+// 0000-9999 range time.Parse accepts but time.Format still renders (the form
+// formatTimestamp emits for a far-future or BCE instant). It splits the year off,
+// parses the remainder under a stand-in year, then restores the real one. orig —
+// the RFC3339 parse error — is returned for any string that is not such a
+// timestamp, so an ordinary malformed cell keeps its original message.
+func parseExpandedYear(s string, orig error) (time.Time, error) {
+	rest, neg := strings.CutPrefix(s, "-")
+	i := strings.IndexByte(rest, '-')
+	if i <= 0 {
+		return time.Time{}, orig
+	}
+	year, err := strconv.Atoi(rest[:i])
+	if err != nil {
+		return time.Time{}, orig
+	}
+	if neg {
+		year = -year
+	}
+	t, err := time.Parse(time.RFC3339Nano, "0000"+rest[i:])
+	if err != nil {
+		return time.Time{}, orig
+	}
+	return time.Date(year, t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), t.Location()), nil
 }
 
 // ParseInt64, ParseFloat64, and ParseBool are the shared scalar parsers a typed

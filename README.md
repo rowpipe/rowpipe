@@ -125,7 +125,6 @@ is a pluggable adapter:
 | _core_                                  | CSV                   | source + sink   | none (stdlib only)                  |
 | `github.com/rowpipe/rowpipe/xlsx`       | Excel `.xlsx` sheets  | source          | `github.com/xuri/excelize/v2`       |
 | `github.com/rowpipe/rowpipe/parquet`    | Parquet files         | source + sink   | `github.com/parquet-go/parquet-go`  |
-| `github.com/rowpipe/rowpipe/jsonl`      | JSON-Lines (flatten)  | source          | none (stdlib only)                  |
 
 A source returns a type satisfying `rowpipe.Source`; a sink satisfies
 `rowpipe.Sink`. Either feeds the same `Stage` pipeline. The Parquet sink is

@@ -3,7 +3,7 @@
 // A pipeline reads one row at a time from a Source, pushes it through an
 // ordered list of Stages, and writes survivors to a Sink. The built-in CSV
 // Reader and Writer are the default Source and Sink; other input formats plug
-// in as Sources (see the xlsx, parquet, and jsonl submodules). No stage buffers
+// in as Sources (see the xlsx and parquet submodules). No stage buffers
 // the whole input, so memory stays flat regardless of size — the one exception
 // is Dedupe, whose memory scales with the number of distinct keys it has seen
 // (it must remember them to detect repeats).

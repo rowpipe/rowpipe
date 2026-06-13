@@ -38,7 +38,7 @@ type Source struct {
 // returns a streaming Source over its rows. Parquet needs random access for its
 // footer, hence io.ReaderAt rather than io.Reader. It rejects any nested or
 // repeated column: the all-strings projection keeps one value per column, so a
-// repeated column would silently lose data — flatten the schema or use jsonl.
+// repeated column would silently lose data — flatten the schema.
 func NewSource(r io.ReaderAt, size int64) (*Source, error) {
 	pf, err := pq.OpenFile(r, size)
 	if err != nil {
@@ -50,7 +50,7 @@ func NewSource(r io.ReaderAt, size int64) (*Source, error) {
 	ts := make([]tsScale, 0, len(fields))
 	for _, fld := range fields {
 		if !fld.Leaf() || fld.Repeated() {
-			return nil, fmt.Errorf("parquet: column %q is nested or repeated; flatten to a flat scalar schema or use jsonl", fld.Name())
+			return nil, fmt.Errorf("parquet: column %q is nested or repeated; flatten to a flat scalar schema", fld.Name())
 		}
 		header = append(header, fld.Name())
 		schema = append(schema, rowpipe.Column{Name: fld.Name(), Type: columnType(fld.Type())})
@@ -140,16 +140,16 @@ func timestampScale(t pq.Type) tsScale {
 // precision survives in the text but truncates to micros when a ColTimestamp cell
 // is re-encoded — micros is the canonical ColTimestamp resolution.
 func formatTimestamp(v int64, scale tsScale) string {
-	var nanos int64
+	var t time.Time
 	switch scale {
 	case scaleMillis:
-		nanos = v * int64(time.Millisecond)
+		t = time.UnixMilli(v)
 	case scaleNanos:
-		nanos = v
+		t = time.Unix(0, v)
 	default:
-		nanos = v * int64(time.Microsecond)
+		t = time.UnixMicro(v)
 	}
-	return time.Unix(0, nanos).UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 // Close releases the active row-group reader. Read closes each reader as it is

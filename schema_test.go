@@ -165,6 +165,30 @@ func TestParseTimestampMicrosRoundTrip(t *testing.T) {
 	}
 }
 
+// TestParseTimestampMicrosExpandedYears covers instants outside the 0000-9999
+// range time.Parse accepts but time.Format still renders: a typed timestamp must
+// round-trip across the full int64-micros range, not abort at year 10000.
+func TestParseTimestampMicrosExpandedYears(t *testing.T) {
+	for _, want := range []time.Time{
+		time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(294247, 1, 10, 4, 0, 54, 775000000, time.UTC),
+		time.Date(-1, 12, 31, 23, 59, 59, 0, time.UTC),
+	} {
+		cell := want.Format(time.RFC3339Nano)
+		us, err := ParseTimestampMicros(cell)
+		if err != nil {
+			t.Fatalf("%q: %v", cell, err)
+		}
+		if got := time.UnixMicro(us).UTC(); !got.Equal(want) {
+			t.Errorf("%q round-trip = %s, want %s", cell, got, want)
+		}
+	}
+	// A malformed cell still fails, keeping its original RFC3339 message.
+	if _, err := ParseTimestampMicros("10000-13-99T99:99:99Z"); err == nil {
+		t.Fatal("expected error on malformed expanded-year timestamp")
+	}
+}
+
 type plainSource struct {
 	header Header
 	rows   []Row

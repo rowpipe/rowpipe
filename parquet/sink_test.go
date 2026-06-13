@@ -140,11 +140,66 @@ func TestSinkHeaderMismatch(t *testing.T) {
 	}
 }
 
-func TestSinkRejectsBadColumnName(t *testing.T) {
-	for _, name := range []string{"a,b", `a"b`, `a\b`, ""} {
-		sc := rowpipe.Schema{{Name: name, Type: rowpipe.ColString}}
-		if _, err := NewSink(io.Discard, sc, SinkOptions{}); err == nil {
-			t.Errorf("name %q: expected NewSink to reject it", name)
+// TestSinkAcceptsSpecialColumnNames pins that names containing characters a Go
+// struct tag can't carry (comma, quote, backslash, space) are written and read
+// back verbatim — the schema is built through the parquet Node API, not a tag.
+func TestSinkAcceptsSpecialColumnNames(t *testing.T) {
+	names := []string{"a,b", `a"b`, `a\b`, "with space"}
+	sc := make(rowpipe.Schema, len(names))
+	row := make([]string, len(names))
+	for i, n := range names {
+		sc[i] = rowpipe.Column{Name: n, Type: rowpipe.ColString}
+		row[i] = n
+	}
+	data, err := drive(t, sc, SinkOptions{}, [][]string{row})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, rows := readAll(t, data)
+	for i, n := range names {
+		if header[i] != n {
+			t.Errorf("header[%d] = %q, want %q", i, header[i], n)
+		}
+		if rows[0][i] != n {
+			t.Errorf("row[%d] = %q, want %q", i, rows[0][i], n)
+		}
+	}
+}
+
+func TestSinkRejectsEmptyColumnName(t *testing.T) {
+	sc := rowpipe.Schema{{Name: "", Type: rowpipe.ColString}}
+	if _, err := NewSink(io.Discard, sc, SinkOptions{}); err == nil {
+		t.Fatal("expected NewSink to reject an empty column name")
+	}
+}
+
+// TestSinkTimestampFarFutureRoundTrip pins that a TIMESTAMP instant outside
+// RFC3339's 0000-9999 year range — year 10000 (a valid int64-micros value) and a
+// BCE instant — survives Parquet -> sink -> Parquet, instead of aborting the run
+// when ParseTimestampMicros re-parses the source's rendered cell.
+func TestSinkTimestampFarFutureRoundTrip(t *testing.T) {
+	sc := rowpipe.Schema{{Name: "at", Type: rowpipe.ColTimestamp}}
+	want := []string{"10000-01-01T00:00:00Z", "-0001-12-31T23:59:59Z"}
+	rows := make([][]string, len(want))
+	for i, w := range want {
+		rows[i] = []string{w}
+	}
+	data, err := drive(t, sc, SinkOptions{}, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := NewSource(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	for i, w := range want {
+		r, err := src.Read()
+		if err != nil {
+			t.Fatalf("row %d: %v", i, err)
+		}
+		if r[0] != w {
+			t.Errorf("row %d = %q, want %q", i, r[0], w)
 		}
 	}
 }
@@ -152,6 +207,56 @@ func TestSinkRejectsBadColumnName(t *testing.T) {
 func TestSinkEmptySchema(t *testing.T) {
 	if _, err := NewSink(io.Discard, rowpipe.Schema{}, SinkOptions{}); err == nil {
 		t.Fatal("expected NewSink to reject an empty schema")
+	}
+}
+
+func TestSinkRejectsDuplicateColumns(t *testing.T) {
+	sc := rowpipe.Schema{
+		{Name: "x", Type: rowpipe.ColInt},
+		{Name: "x", Type: rowpipe.ColString},
+	}
+	if _, err := NewSink(io.Discard, sc, SinkOptions{}); err == nil {
+		t.Fatal("expected NewSink to reject duplicate column names")
+	}
+}
+
+// TestSinkBlankTypedCellNulls pins that a whitespace-only cell in a typed column
+// is nulled rather than fed to the parser, matching the validate stage which
+// trims before its blank-skip — otherwise a validate-approved "  " would abort
+// the run. A blank cell in a string column is preserved verbatim.
+func TestSinkBlankTypedCellNulls(t *testing.T) {
+	sc := rowpipe.Schema{
+		{Name: "qty", Type: rowpipe.ColInt},
+		{Name: "note", Type: rowpipe.ColString},
+	}
+	data, err := drive(t, sc, SinkOptions{}, [][]string{{"  ", "  "}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rows := readAll(t, data)
+	if len(rows) != 1 || rows[0][0] != "" {
+		t.Fatalf("rows = %v, want the blank int cell nulled", rows)
+	}
+	if rows[0][1] != "  " {
+		t.Errorf("string cell = %q, want %q (whitespace preserved verbatim)", rows[0][1], "  ")
+	}
+}
+
+func TestSinkWriteAfterFlush(t *testing.T) {
+	sc := rowpipe.Schema{{Name: "id", Type: rowpipe.ColInt}}
+	var buf bytes.Buffer
+	sink, err := NewSink(&buf, sc, SinkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Write(sc.Header()); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Write([]string{"1"}); err == nil {
+		t.Fatal("expected an error writing after flush")
 	}
 }
 

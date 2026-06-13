@@ -7,7 +7,7 @@ writes one.
 - **`NewSource`** streams a Parquet file one row at a time, so an arbitrarily
   large file never loads whole. Every value is stringified to match rowpipe's
   all-strings row model; a nested or repeated column is rejected (flatten the
-  schema or use `jsonl`).
+  schema).
 - **`NewSink`** encodes the pipeline's output as Parquet, preserving column
   **types** (int/float/bool/timestamp) instead of flattening to text.
 
@@ -40,19 +40,17 @@ groups compress better, smaller groups lower the ceiling.
 **Type mapping.** `int`→INT64, `float`→DOUBLE, `bool`→BOOLEAN,
 `timestamp`→TIMESTAMP(micros, UTC); everything else (and the logical types the
 source keeps as text — decimal/date/unsigned) is a UTF8 string column. Every
-column is written optional, so an empty cell encodes as null. A cell that does
+column is written optional; a blank cell (empty or whitespace) in a typed column
+encodes as null, while a string column keeps its bytes verbatim. A cell that does
 not parse to its declared type fails the run rather than being silently coerced.
 
 **Timestamps round-trip.** The sink writes a typed `TIMESTAMP(micros, UTC)`
 column, and the source reads any `TIMESTAMP` column (millis/micros/nanos) back as
 a typed `ColTimestamp` rendered RFC3339 — so Parquet → transform → Parquet
-preserves the instant. Cells are UTC-normalized; sub-microsecond precision
-truncates to micros (the canonical `ColTimestamp` resolution). `DATE`/`TIME`/
-`DECIMAL` and unsigned-integer logical columns still pass through as text.
-
-**Caveats.** A column name containing a comma, double quote, or backslash is
-rejected (the schema is built through a struct tag those characters break) —
-reshape the header upstream.
+preserves the instant, including far-future and BCE years outside RFC3339's usual
+0000–9999 range. Cells are UTC-normalized; sub-microsecond precision truncates to
+micros (the canonical `ColTimestamp` resolution). `DATE`/`TIME`/`DECIMAL` and
+unsigned-integer logical columns still pass through as text.
 
 ## Local development
 

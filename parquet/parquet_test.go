@@ -97,6 +97,55 @@ func TestSourceTypesTimestamps(t *testing.T) {
 	}
 }
 
+// TestSourceTimestampScalesAndRange covers all three TIMESTAMP units and a
+// far-future instant. A year-9999 sentinel (common in HR/financial data) stored
+// as micros or millis overflows a naive "scale to nanos then time.Unix(0, nanos)"
+// render — v*1000 / v*1e6 wraps int64 to a 19th-century instant with no error.
+// micros/millis carry the sentinel; nanos carries a sub-second instant (year 9999
+// is not representable in int64 nanos) to exercise that branch and its precision.
+func TestSourceTimestampScalesAndRange(t *testing.T) {
+	type tsRec struct {
+		Micros time.Time `parquet:"micros,timestamp(microsecond:utc)"`
+		Millis time.Time `parquet:"millis,timestamp(millisecond:utc)"`
+		Nanos  time.Time `parquet:"nanos,timestamp(nanosecond:utc)"`
+	}
+	far := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+	sub := time.Date(2021, 11, 14, 22, 13, 20, 123456789, time.UTC)
+	var buf bytes.Buffer
+	w := pq.NewGenericWriter[tsRec](&buf)
+	if _, err := w.Write([]tsRec{{Micros: far, Millis: far, Nanos: sub}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	src, err := NewSource(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	header := src.Header()
+	r, err := src.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for i, name := range header {
+		got[name] = r[i]
+	}
+	want := map[string]string{
+		"micros": "9999-12-31T23:59:59Z",
+		"millis": "9999-12-31T23:59:59Z",
+		"nanos":  "2021-11-14T22:13:20.123456789Z",
+	}
+	for name, w := range want {
+		if got[name] != w {
+			t.Errorf("column %q = %q, want %q", name, got[name], w)
+		}
+	}
+}
+
 func TestRoundTripStringifies(t *testing.T) {
 	var buf bytes.Buffer
 	w := pq.NewGenericWriter[rec](&buf)

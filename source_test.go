@@ -6,7 +6,7 @@ import (
 )
 
 // sliceSource is a non-Reader Source: it feeds rows straight from memory, the
-// way the xlsx/parquet/jsonl submodule adapters feed decoded rows. It exists to
+// way the xlsx/parquet submodule adapters feed decoded rows. It exists to
 // pin that Run drives the Source interface, not the concrete *Reader.
 type sliceSource struct {
 	header Header

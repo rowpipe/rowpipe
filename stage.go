@@ -43,7 +43,7 @@ type Sink interface {
 
 // Source is the input side of a run: it yields a Header once, then one Row per
 // Read until io.EOF. The concrete CSV *Reader satisfies it; alternative sources
-// (e.g. xlsx, Parquet, or JSONL reader adapters living in the consuming module)
+// (e.g. xlsx or Parquet reader adapters living in the consuming module)
 // implement the same two methods to feed the same Stage/Sink pipeline. Sources
 // inherit the row-ownership contract (row.go): a returned Row is valid only
 // until the next Read, so nothing downstream may retain it.
