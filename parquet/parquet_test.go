@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"testing"
+	"time"
 
 	pq "github.com/parquet-go/parquet-go"
 	"github.com/rowpipe/rowpipe"
@@ -55,6 +56,44 @@ func TestSourceSchemaPreservesTypes(t *testing.T) {
 		if got[k] != v {
 			t.Errorf("col %q type = %v, want %v", k, got[k], v)
 		}
+	}
+}
+
+// TestSourceTypesTimestamps proves the source now types TIMESTAMP columns as
+// ColTimestamp and renders them RFC3339 (the form a typed Sink round-trips),
+// regardless of whether the file stores millis or micros.
+func TestSourceTypesTimestamps(t *testing.T) {
+	type tsRec struct {
+		Micros time.Time `parquet:"micros,timestamp(microsecond:utc)"`
+		Millis time.Time `parquet:"millis,timestamp(millisecond:utc)"`
+	}
+	instant := time.Date(2021, 11, 14, 22, 13, 20, 0, time.UTC)
+	var buf bytes.Buffer
+	w := pq.NewGenericWriter[tsRec](&buf)
+	if _, err := w.Write([]tsRec{{Micros: instant, Millis: instant}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	src, err := NewSource(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	for _, c := range src.Schema() {
+		if c.Type != rowpipe.ColTimestamp {
+			t.Errorf("column %q type = %v, want ColTimestamp", c.Name, c.Type)
+		}
+	}
+	r, err := src.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "2021-11-14T22:13:20Z"
+	if r[0] != want || r[1] != want {
+		t.Errorf("cells = %v, want both %q", []string(r), want)
 	}
 }
 

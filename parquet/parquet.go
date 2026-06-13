@@ -1,12 +1,16 @@
-// Package parquet adapts a Parquet file to a rowpipe.Source, streaming one row
-// at a time so an arbitrarily large file never loads whole. Every value is
-// stringified to match rowpipe's all-strings row model.
+// Package parquet adapts Parquet to rowpipe in both directions: a streaming
+// Source that reads one row at a time so an arbitrarily large file never loads
+// whole, and a typed Sink (sink.go). Every value is stringified to match
+// rowpipe's all-strings row model — TIMESTAMP columns in the RFC3339 form a
+// typed Sink round-trips back to the same instant (the other logical types stay
+// in their raw text form).
 package parquet
 
 import (
 	"fmt"
 	"io"
 	"strconv"
+	"time"
 
 	pq "github.com/parquet-go/parquet-go"
 	"github.com/rowpipe/rowpipe"
@@ -21,6 +25,7 @@ const batchSize = 256
 type Source struct {
 	header rowpipe.Header
 	schema rowpipe.Schema
+	ts     []tsScale
 	groups []pq.RowGroup
 	gi     int
 	rows   pq.Rows
@@ -42,16 +47,19 @@ func NewSource(r io.ReaderAt, size int64) (*Source, error) {
 	fields := pf.Schema().Fields()
 	header := make(rowpipe.Header, 0, len(fields))
 	schema := make(rowpipe.Schema, 0, len(fields))
+	ts := make([]tsScale, 0, len(fields))
 	for _, fld := range fields {
 		if !fld.Leaf() || fld.Repeated() {
 			return nil, fmt.Errorf("parquet: column %q is nested or repeated; flatten to a flat scalar schema or use jsonl", fld.Name())
 		}
 		header = append(header, fld.Name())
 		schema = append(schema, rowpipe.Column{Name: fld.Name(), Type: columnType(fld.Type())})
+		ts = append(ts, timestampScale(fld.Type()))
 	}
 	return &Source{
 		header: header,
 		schema: schema,
+		ts:     ts,
 		groups: pf.RowGroups(),
 		batch:  make([]pq.Row, batchSize),
 		out:    make(rowpipe.Row, len(header)),
@@ -64,9 +72,11 @@ func (s *Source) Header() rowpipe.Header { return s.header }
 func (s *Source) Schema() rowpipe.Schema { return s.schema }
 
 // columnType maps a Parquet leaf's physical kind to the ColumnType its stringified
-// cell round-trips into. Decimal/Date/Time/Timestamp logical columns stringify
-// (via valueString) into forms the scalar parsers don't reconstruct, so they stay
-// text for now — typed timestamp/date passthrough from Parquet is a follow-up.
+// cell round-trips into. A TIMESTAMP logical column is typed ColTimestamp and its
+// cell is rendered as RFC3339 (see formatTimestamp), so a typed Sink re-encodes it
+// to the same instant. Decimal/Date/Time logical columns stringify (via valueString)
+// into forms the scalar parsers don't reconstruct, so they stay text — typed
+// date/decimal passthrough is a follow-up.
 // Unsigned integers also stay text: valueString renders an INT physical value with
 // signed FormatInt, so a uint64 above math.MaxInt64 would stringify negative; typing
 // it ColInt would bake that wrong value into a typed column, so it keeps the
@@ -74,7 +84,9 @@ func (s *Source) Schema() rowpipe.Schema { return s.schema }
 func columnType(t pq.Type) rowpipe.ColumnType {
 	if lt := t.LogicalType(); lt != nil {
 		switch {
-		case lt.Decimal != nil, lt.Date != nil, lt.Time != nil, lt.Timestamp != nil:
+		case lt.Timestamp != nil:
+			return rowpipe.ColTimestamp
+		case lt.Decimal != nil, lt.Date != nil, lt.Time != nil:
 			return rowpipe.ColString
 		case lt.Integer != nil && !lt.Integer.IsSigned:
 			return rowpipe.ColString
@@ -90,6 +102,54 @@ func columnType(t pq.Type) rowpipe.ColumnType {
 	default:
 		return rowpipe.ColString
 	}
+}
+
+// tsScale is a TIMESTAMP column's stored time unit, or notTimestamp for any other
+// column. It is precomputed per column (timestampScale) because a pq.Value carries
+// only its physical kind (INT64), not the logical unit needed to render the instant.
+type tsScale uint8
+
+const (
+	notTimestamp tsScale = iota
+	scaleMillis
+	scaleMicros
+	scaleNanos
+)
+
+// timestampScale reports the time unit of a TIMESTAMP leaf, or notTimestamp.
+func timestampScale(t pq.Type) tsScale {
+	lt := t.LogicalType()
+	if lt == nil || lt.Timestamp == nil {
+		return notTimestamp
+	}
+	switch u := lt.Timestamp.Unit; {
+	case u.Millis != nil:
+		return scaleMillis
+	case u.Nanos != nil:
+		return scaleNanos
+	default:
+		return scaleMicros
+	}
+}
+
+// formatTimestamp renders a TIMESTAMP column's physical int64 (in its stored unit)
+// as the RFC3339 UTC text ParseTimestampMicros parses, so a typed Sink re-encodes
+// it to the same instant. The value is read as a UTC instant regardless of the
+// column's isAdjustedToUTC flag (there is no zone to recover for local timestamps);
+// the round-trip preserves the numeric instant either way. Sub-microsecond
+// precision survives in the text but truncates to micros when a ColTimestamp cell
+// is re-encoded — micros is the canonical ColTimestamp resolution.
+func formatTimestamp(v int64, scale tsScale) string {
+	var nanos int64
+	switch scale {
+	case scaleMillis:
+		nanos = v * int64(time.Millisecond)
+	case scaleNanos:
+		nanos = v
+	default:
+		nanos = v * int64(time.Microsecond)
+	}
+	return time.Unix(0, nanos).UTC().Format(time.RFC3339Nano)
 }
 
 // Close releases the active row-group reader. Read closes each reader as it is
@@ -129,7 +189,13 @@ func (s *Source) Read() (rowpipe.Row, error) {
 	s.i++
 	clearRow(s.out)
 	for _, v := range row {
-		if ci := v.Column(); ci >= 0 && ci < len(s.out) {
+		ci := v.Column()
+		if ci < 0 || ci >= len(s.out) {
+			continue
+		}
+		if scale := s.ts[ci]; scale != notTimestamp && !v.IsNull() {
+			s.out[ci] = formatTimestamp(v.Int64(), scale)
+		} else {
 			s.out[ci] = valueString(v)
 		}
 	}

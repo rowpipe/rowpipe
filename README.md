@@ -7,10 +7,12 @@ length, whether the file is a megabyte or a terabyte.
 
 The pipeline is **format-agnostic**: `Source → []Stage → Sink`. CSV is the
 built-in `Source`/`Sink`; Excel, Parquet, and JSON-Lines reach the same pipeline
-through adapter submodules (see [Formats](#formats)).
+through adapter submodules — Parquet both ways (see [Formats](#formats)).
 
 - **Core has zero dependencies** — standard library only.
-- **Constant memory** — no per-row allocation or whole-file buffering in the hot path.
+- **Constant memory** — no per-row allocation or whole-file buffering in the hot
+  path. (The one exception is the typed Parquet *sink*: Parquet is columnar, so it
+  buffers one row group at a time — bounded, configurable memory, not constant.)
 - **Composable stages** — `filter`, `dedupe`, `select`, `drop`, `rename`, `validate`, applied in order as AND.
 
 ## Install
@@ -116,22 +118,26 @@ pipeline, and `rowpipe.HasValidate(stages)` to test for presence.
 Every non-CSV format is a **sibling submodule** with its own `go.mod`, so the
 core's dependency set stays empty and a consumer pays only for the formats it
 imports. CSV is the engine's built-in default `Source`/`Sink`; every other format
-is a pluggable input adapter:
+is a pluggable adapter:
 
-| Module                                  | Format                | Dependency                          |
-|-----------------------------------------|-----------------------|-------------------------------------|
-| `github.com/rowpipe/rowpipe/xlsx`       | Excel `.xlsx` sheets  | `github.com/xuri/excelize/v2`       |
-| `github.com/rowpipe/rowpipe/parquet`    | Parquet files         | `github.com/parquet-go/parquet-go`  |
-| `github.com/rowpipe/rowpipe/jsonl`      | JSON-Lines (flatten)  | none (stdlib only)                  |
+| Module                                  | Format                | Direction       | Dependency                          |
+|-----------------------------------------|-----------------------|-----------------|-------------------------------------|
+| _core_                                  | CSV                   | source + sink   | none (stdlib only)                  |
+| `github.com/rowpipe/rowpipe/xlsx`       | Excel `.xlsx` sheets  | source          | `github.com/xuri/excelize/v2`       |
+| `github.com/rowpipe/rowpipe/parquet`    | Parquet files         | source + sink   | `github.com/parquet-go/parquet-go`  |
+| `github.com/rowpipe/rowpipe/jsonl`      | JSON-Lines (flatten)  | source          | none (stdlib only)                  |
 
-Each adapter returns a type satisfying `rowpipe.Source`, so it feeds the same
-`Stage`/`Sink` pipeline. See each submodule's `README.md` for details.
+A source returns a type satisfying `rowpipe.Source`; a sink satisfies
+`rowpipe.Sink`. Either feeds the same `Stage` pipeline. The Parquet sink is
+**typed**: built from `rowpipe.FinalSchema(src, stages)`, it preserves
+int/float/bool/timestamp columns instead of flattening to text — so
+Parquet → transform → Parquet keeps its types. See each submodule's `README.md`.
 
 ## Extending
 
 - **A new input format** is a new `Source` (`Header()` + `Read()`) — keep its dep in a submodule.
 - **A new transform** is a new `Stage`; register a verb in `compile.go` if you want it reachable through `Compile`.
-- **A new output** is a new `Sink` (`Write([]string)` + `Flush()`) — e.g. a Parquet or JSON encoder.
+- **A new output** is a new `Sink` (`Write([]string)` + `Flush()`) — e.g. the Parquet sink, or a JSON encoder.
 
 A `Source` or `Stage` that knows its column **types** can implement the optional
 `SchemaSource` / `SchemaStage` interfaces, so a typed `Sink` preserves them

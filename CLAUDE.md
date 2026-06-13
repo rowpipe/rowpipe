@@ -6,7 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `rowpipe` is a constant-memory streaming row-transform engine in Go. The pipeline is
 **format-agnostic** (`Source` → `[]Stage` → `Sink`; see Architecture): CSV is the core's built-in
-default `Source`/`Sink`; every other format is a pluggable `Source` adapter. The xlsx/Parquet/JSONL
+default `Source`/`Sink`; every other format is a pluggable adapter — a `Source` (all submodules), and
+for Parquet also a typed `Sink`. The xlsx/Parquet/JSONL
 adapters live in **sibling submodules** (`xlsx/`, `parquet/`, `jsonl/`), each its own Go module (see
 each submodule's `README.md`), so the core stays stdlib-only and a consumer pays only for the formats
 it imports. Module path `github.com/rowpipe/rowpipe`; **Go 1.26** toolchain (uses recent stdlib, e.g.
@@ -16,10 +17,10 @@ it imports. Module path `github.com/rowpipe/rowpipe`; **Go 1.26** toolchain (use
 
 A Go multi-module repo. The **core** (`github.com/rowpipe/rowpipe`, repo root) is stdlib-only and
 holds CSV, its built-in default `Source`/`Sink`. Three sibling submodules adapt non-CSV formats to
-`Source`, each with its own `go.mod` and `README.md`:
+`Source` (Parquet additionally provides a typed `Sink`), each with its own `go.mod` and `README.md`:
 
 - `xlsx/`    — Excel `.xlsx` worksheets — dep `github.com/xuri/excelize/v2` (see `xlsx/README.md`)
-- `parquet/` — Parquet files — dep `github.com/parquet-go/parquet-go` (see `parquet/README.md`)
+- `parquet/` — Parquet files, **both directions** (`Source` + the typed `Sink`) — dep `github.com/parquet-go/parquet-go` (see `parquet/README.md`)
 - `jsonl/`   — JSON-Lines, flatten mode — **no external dep** (stdlib `encoding/json`; see `jsonl/README.md`)
 
 Each submodule resolves the core locally through the repo-root `go.work` workspace (committed) — see
@@ -60,7 +61,10 @@ source line number.
   **one** reusable output buffer rather than allocating per row — match that pattern.
 - **Constant memory is the product.** No per-row allocation or whole-file buffering in the hot path.
   The only stateful stage is `Dedupe` (its `seen` set grows with **distinct keys**, by design);
-  `validate` keeps exact counts but a **bounded** error sample (`defaultSampleCap`).
+  `validate` keeps exact counts but a **bounded** error sample (`defaultSampleCap`). The one Sink
+  that is **not** constant-memory is `parquet.Sink`: Parquet is columnar, so it buffers one row
+  group (`SinkOptions.MaxRowsPerRowGroup`) before flushing — bounded, configurable, still
+  independent of total input length.
 - **Dedup keys are exact, never hashed** — joined with `\x1f` (U+001F) so distinct column tuples
   can't collide. Important for financial/HR data. Don't switch to hashing.
 
@@ -77,3 +81,10 @@ returns a type satisfying `rowpipe.Source` (`Header()` + `Read()`), with its own
 format's dep. Follow `parquet/` for a `ReaderAt`-based source or `jsonl/` for a stdlib reader; honor
 the row-ownership contract (reuse one output buffer, never retain a `Row`). Keep the format's dep in
 its submodule, out of the core. A consumer wires detection/transport/encoding to it.
+
+A new **output** format is a `rowpipe.Sink` (`Write([]string)` + `Flush()`) in the same submodule.
+For a **typed** sink, construct it from `rowpipe.FinalSchema(src, stages)` (the schema the pipeline
+emits) and parse each cell with the shared `Parse*` helpers (`schema.go`) at encode time; see
+`parquet/sink.go`. The first `Write` is the header, validate it against the schema; map `Flush` to
+the encoder's finalize/close and make it idempotent (`Run` may flush again on an error path). A
+columnar sink (Parquet) is bounded-memory, not constant — document the row-group ceiling.
