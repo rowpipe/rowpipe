@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/pkg/sftp v1.13.13
-	github.com/rowpipe/rowpipe/remote v0.0.0
+	github.com/rowpipe/rowpipe/remote v0.2.0
 	golang.org/x/crypto v0.62.0
 )
 

@@ -4,7 +4,7 @@ go 1.26.4
 
 require (
 	github.com/parquet-go/parquet-go v0.34.0
-	github.com/rowpipe/rowpipe v0.0.0
+	github.com/rowpipe/rowpipe v0.2.0
 )
 
 require (

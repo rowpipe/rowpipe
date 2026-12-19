@@ -3,7 +3,7 @@ module github.com/rowpipe/rowpipe/xlsx
 go 1.26.0
 
 require (
-	github.com/rowpipe/rowpipe v0.0.0
+	github.com/rowpipe/rowpipe v0.2.0
 	github.com/xuri/excelize/v2 v2.11.0
 )
 

@@ -10,6 +10,6 @@ use (
 	./remote/sftp
 )
 
-replace github.com/rowpipe/rowpipe v0.0.0 => .
+replace github.com/rowpipe/rowpipe v0.2.0 => .
 
-replace github.com/rowpipe/rowpipe/remote v0.0.0 => ./remote
+replace github.com/rowpipe/rowpipe/remote v0.2.0 => ./remote
