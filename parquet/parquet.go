@@ -13,6 +13,7 @@ import (
 	"time"
 
 	pq "github.com/parquet-go/parquet-go"
+	"github.com/parquet-go/parquet-go/format"
 	"github.com/rowpipe/rowpipe"
 )
 
@@ -83,13 +84,15 @@ func (s *Source) Schema() rowpipe.Schema { return s.schema }
 // pre-typing text form instead.
 func columnType(t pq.Type) rowpipe.ColumnType {
 	if lt := t.LogicalType(); lt != nil {
-		switch {
-		case lt.Timestamp != nil:
+		switch v := lt.Value.(type) {
+		case *format.TimestampType:
 			return rowpipe.ColTimestamp
-		case lt.Decimal != nil, lt.Date != nil, lt.Time != nil:
+		case *format.DecimalType, *format.DateType, *format.TimeType:
 			return rowpipe.ColString
-		case lt.Integer != nil && !lt.Integer.IsSigned:
-			return rowpipe.ColString
+		case *format.IntType:
+			if !v.IsSigned {
+				return rowpipe.ColString
+			}
 		}
 	}
 	switch t.Kind() {
@@ -119,13 +122,17 @@ const (
 // timestampScale reports the time unit of a TIMESTAMP leaf, or notTimestamp.
 func timestampScale(t pq.Type) tsScale {
 	lt := t.LogicalType()
-	if lt == nil || lt.Timestamp == nil {
+	if lt == nil {
 		return notTimestamp
 	}
-	switch u := lt.Timestamp.Unit; {
-	case u.Millis != nil:
+	ts, ok := lt.Value.(*format.TimestampType)
+	if !ok {
+		return notTimestamp
+	}
+	switch ts.Unit.Value.(type) {
+	case *format.MilliSeconds:
 		return scaleMillis
-	case u.Nanos != nil:
+	case *format.NanoSeconds:
 		return scaleNanos
 	default:
 		return scaleMicros

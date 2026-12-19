@@ -52,6 +52,22 @@ with `CollectReports(stages)` (`HasValidate(stages)` tests presence). `RowError.
 within the stream **reaching that validator**, so an earlier row-dropping stage shifts it off the
 source line number.
 
+### Typed-schema seam (`schema.go`)
+
+Column types travel **beside** the rows in a `Schema` (`[]Column`), never inside them — `Row` stays
+`[]string`, so the constant-memory drive loop and every text-only `Source`/`Stage`/`Sink` are
+type-agnostic. Opt-in is via two optional interfaces: a `SchemaSource` declares its column types
+(e.g. the Parquet reader), a `SchemaStage` maps an incoming schema to its outgoing one via
+`OutSchema` (the reshaping stages `select`/`drop`/`rename`/`validate`); anything else is treated as
+all-`ColString`. `FinalSchema(src, stages)` derives the schema a pipeline emits by threading the
+source schema through each stage's `OutSchema` (running the same one-time `Init`). It is
+**fail-safe**: if the threaded types ever disagree with the authoritative output header it degrades
+to an all-text schema (`AllString`), so the typed path can never misdescribe the real columns — worst
+case is the pre-typing all-string behavior. Only a typed `Sink` consults the types, parsing each cell
+at encode time with the shared `Parse*` helpers (`ParseInt64`/`ParseFloat64`/`ParseBool`/
+`ParseTimestampMicros`) — the single definition of what each `ColumnType` accepts, so the validate
+stage and a typed sink can't drift.
+
 ## Invariants to respect
 
 - **Row/Header ownership (the main footgun).** A `Row` passed to `Process` is **not owned** by the

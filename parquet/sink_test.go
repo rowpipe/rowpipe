@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	pq "github.com/parquet-go/parquet-go"
+	"github.com/parquet-go/parquet-go/format"
 	"github.com/rowpipe/rowpipe"
 )
 
@@ -292,11 +293,15 @@ func TestSinkTimestampLogicalType(t *testing.T) {
 		t.Fatal(err)
 	}
 	lt := pf.Schema().Fields()[0].Type().LogicalType()
-	if lt == nil || lt.Timestamp == nil {
+	if lt == nil {
 		t.Fatalf("column 'at' is not a TIMESTAMP logical type: %v", pf.Schema())
 	}
-	if !lt.Timestamp.IsAdjustedToUTC || lt.Timestamp.Unit.Micros == nil {
-		t.Errorf("timestamp not (micros, utc): %+v", lt.Timestamp)
+	ts, ok := lt.Value.(*format.TimestampType)
+	if !ok {
+		t.Fatalf("column 'at' is not a TIMESTAMP logical type: %v", pf.Schema())
+	}
+	if _, isMicros := ts.Unit.Value.(*format.MicroSeconds); !ts.IsAdjustedToUTC || !isMicros {
+		t.Errorf("timestamp not (micros, utc): %+v", ts)
 	}
 }
 
