@@ -4,6 +4,12 @@ use (
 	.
 	./xlsx
 	./parquet
+	./remote
+	./remote/gcs
+	./remote/s3
+	./remote/sftp
 )
 
 replace github.com/rowpipe/rowpipe v0.0.0 => .
+
+replace github.com/rowpipe/rowpipe/remote v0.0.0 => ./remote

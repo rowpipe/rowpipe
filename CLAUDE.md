@@ -22,6 +22,17 @@ holds CSV, its built-in default `Source`/`Sink`. Two sibling submodules adapt no
 - `xlsx/`    — Excel `.xlsx` worksheets — dep `github.com/xuri/excelize/v2` (see `xlsx/README.md`)
 - `parquet/` — Parquet files, **both directions** (`Source` + the typed `Sink`) — dep `github.com/parquet-go/parquet-go` (see `parquet/README.md`)
 
+Four more submodules are **not formats** — they move bytes, not rows:
+
+- `remote/`      — `Reader`/`Writer` interfaces, URI parse + `AllowPrefixes`, local-FS backend, shared backend helpers, and the `remotetest` contract suite — **stdlib only, does not import the core** (see `remote/README.md`)
+- `remote/s3/`   — S3-compatible (AWS, R2, MinIO) — dep `github.com/aws/aws-sdk-go-v2` (see `remote/s3/README.md`)
+- `remote/gcs/`  — Google Cloud Storage over the JSON REST API — dep `golang.org/x/oauth2` (see `remote/gcs/README.md`)
+- `remote/sftp/` — SFTP, host-key check mandatory — deps `github.com/pkg/sftp`, `golang.org/x/crypto` (see `remote/sftp/README.md`)
+
+They list remote objects, open them as `io.ReadCloser` and write them whole; a consumer feeds a
+stream to `rowpipe.NewReader` / `xlsx.OpenReader`. Every backend passes `remotetest.Run`, the
+contract. The network backends require `remote` through a `go.work` `replace`.
+
 Each submodule resolves the core locally through the repo-root `go.work` workspace (committed) — see
 its `README.md` for the per-module dep (if any) and publish steps. Root `go build ./...` / `go test ./...`
 cover the **core only**; test a submodule by `cd`-ing into it.
